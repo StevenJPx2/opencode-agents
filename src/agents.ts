@@ -49,6 +49,8 @@ export interface Host {
   switchModel(sessionID: string, model: ModelRef): Promise<void>
   /** The agent a session in `directory` runs when none is chosen. */
   defaultAgent(directory: string): Promise<string>
+  /** The model an agent is configured to run, with its variant, or undefined when it names none. */
+  agentModel(agent: string, directory: string): Promise<ModelRef | undefined>
   /** Resolves once the caller's permission rules allow `action` on `resource`; rejects when they deny it. */
   assert(call: ToolCall, action: Action, resource: string): Promise<void>
   /** Reads a text file given by absolute path. */
@@ -212,7 +214,7 @@ export class Agents {
     },
   ): Promise<string> {
     const caller = await this.host.get(call.sessionID)
-    const model = input.model ? parseModel(input.model) : undefined
+    const chosen = input.model ? parseModel(input.model) : undefined
     const directory = input.directory ? within(caller, input.directory) : caller.location.directory
     const prompt = await this.compose(caller, input.prompt)
     // The checked agent is passed to create, so the agent that runs is always the one the rules allowed.
@@ -220,6 +222,10 @@ export class Agents {
     const wanted = slug(input.name ?? agent)
 
     await this.host.assert(call, "agents_spawn", agent)
+
+    // OpenCode does not apply a primary agent's model to a new top-level session, so it is passed explicitly.
+    // An agent without a model gets none, and OpenCode picks its own fallback as before.
+    const model = chosen ?? (await this.host.agentModel(agent, directory))
 
     // The new session's project is known only once it exists, so it is named after it is created.
     const info = await this.exclusive(async () => {

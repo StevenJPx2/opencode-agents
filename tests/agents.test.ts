@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { denied } from "../src/permissions.ts"
 import type { Message } from "../src/transcript.ts"
-import { Agents, codeModeCall, directCall, MARKER_KEY, markerOf, parseModel, slug, uniqueName, type Action, type Call, type Delivery, type Host, type SessionInfo, type ToolCall } from "../src/agents.ts"
+import { Agents, codeModeCall, directCall, MARKER_KEY, markerOf, parseModel, slug, uniqueName, type Action, type Call, type Delivery, type Host, type ModelRef, type SessionInfo, type ToolCall } from "../src/agents.ts"
 
 const PROJECTS: Record<string, string> = { "/work": "prj_work", "/other": "prj_other" }
 
@@ -26,6 +26,9 @@ function evaluate(rules: Record<string, Rule[]>, input: ToolCall, action: Action
 
   return Promise.resolve()
 }
+
+/** Agents with a configured model; the rest name none. */
+const AGENT_MODELS: Record<string, ModelRef> = { worker: { providerID: "anthropic", id: "claude-opus-5-5", variant: "low" } }
 
 /** An in-memory OpenCode. Sessions belong to the project of their directory; prompts are recorded, and `reply` answers one. */
 function harness(files: Record<string, string> = {}, calls: Call = directCall, rules: Record<string, Rule[]> = {}) {
@@ -84,6 +87,7 @@ function harness(files: Record<string, string> = {}, calls: Call = directCall, r
       sessions.set(sessionID, { ...sessions.get(sessionID)!, model })
     },
     defaultAgent: async () => "build",
+    agentModel: async (agent) => AGENT_MODELS[agent],
     assert: async (input, action, resource) => {
       checks.push({ sessionID: input.sessionID, agent: input.agent, action, resource })
       await evaluate(rules, input, action, resource).catch((error: unknown) => Promise.reject(denied(error, action, resource)))
@@ -111,6 +115,30 @@ test("spawn creates a top-level agent session and returns without waiting", asyn
   expect(agent.metadata?.[MARKER_KEY]).toEqual({ name: "explore", spawnedBy: "ses_root" })
   expect(agent.location.directory).toBe("/work")
   expect(prompts).toEqual([{ sessionID: agent.id, text: expect.stringContaining("map the repo"), delivery: "steer", from: "ses_root" }])
+})
+
+test("spawn without a model runs the agent's configured model and variant", async () => {
+  const { agents, named } = harness()
+
+  await agents.spawn(call("ses_root"), { prompt: say("go"), agent: "worker" })
+
+  expect(named("worker").model).toEqual({ providerID: "anthropic", id: "claude-opus-5-5", variant: "low" })
+})
+
+test("an explicit model wins over the agent's model", async () => {
+  const { agents, named } = harness()
+
+  await agents.spawn(call("ses_root"), { prompt: say("go"), agent: "worker", model: "openai/gpt-6#high" })
+
+  expect(named("worker").model).toEqual({ providerID: "openai", id: "gpt-6", variant: "high" })
+})
+
+test("an agent without a model gets none, so OpenCode picks its fallback", async () => {
+  const { agents, named } = harness()
+
+  await agents.spawn(call("ses_root"), { prompt: say("go"), agent: "plan" })
+
+  expect(named("plan").model).toBeUndefined()
 })
 
 test("every message names its sender and how to reply", async () => {
