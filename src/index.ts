@@ -74,7 +74,7 @@ export default Plugin.define({
       switchModel: (sessionID, model) => ctx.session.switchModel({ sessionID, model }),
       defaultAgent: async (directory) => defaultAgent((await ctx.agent.list({ location: { directory } })).data),
       agentModel: async (agent, directory) => {
-        const { data } = await ctx.agent.get({ agentID: agent, location: { directory } }).catch(() => Promise.reject(new Error(`No agent "${agent}" is configured in ${directory}.`)))
+        const { data } = await ctx.agent.get({ agentID: agent, location: { directory } })
 
         if (data.model === undefined) return undefined
 

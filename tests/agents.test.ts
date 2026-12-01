@@ -40,6 +40,7 @@ function harness(files: Record<string, string> = {}, calls: Call = directCall, r
   const prompts: Array<{ sessionID: string; text: string; delivery: Delivery; from: string }> = []
   const interrupted: string[] = []
   const checks: Array<{ sessionID: string; agent: string; action: Action; resource: string }> = []
+  const lookups: Array<{ agent: string; directory: string }> = []
   let next = 0
 
   const host: Host = {
@@ -87,7 +88,13 @@ function harness(files: Record<string, string> = {}, calls: Call = directCall, r
       sessions.set(sessionID, { ...sessions.get(sessionID)!, model })
     },
     defaultAgent: async () => "build",
-    agentModel: async (agent) => AGENT_MODELS[agent],
+    agentModel: async (agent, directory) => {
+      lookups.push({ agent, directory })
+
+      if (agent === "ghost") throw new Error("Agent ghost not found")
+
+      return AGENT_MODELS[agent]
+    },
     assert: async (input, action, resource) => {
       checks.push({ sessionID: input.sessionID, agent: input.agent, action, resource })
       await evaluate(rules, input, action, resource).catch((error: unknown) => Promise.reject(denied(error, action, resource)))
@@ -100,7 +107,7 @@ function harness(files: Record<string, string> = {}, calls: Call = directCall, r
   }
   const named = (name: string) => [...sessions.values()].find((info) => markerOf(info)?.name === name)!
 
-  return { agents: new Agents(host, calls), sessions, prompts, interrupted, checks, reply, named }
+  return { agents: new Agents(host, calls), sessions, prompts, interrupted, checks, lookups, reply, named }
 }
 
 test("spawn creates a top-level agent session and returns without waiting", async () => {
@@ -118,19 +125,21 @@ test("spawn creates a top-level agent session and returns without waiting", asyn
 })
 
 test("spawn without a model runs the agent's configured model and variant", async () => {
-  const { agents, named } = harness()
+  const { agents, named, lookups } = harness()
 
   await agents.spawn(call("ses_root"), { prompt: say("go"), agent: "worker" })
 
   expect(named("worker").model).toEqual({ providerID: "anthropic", id: "claude-opus-5-5", variant: "low" })
+  expect(lookups).toEqual([{ agent: "worker", directory: "/work" }])
 })
 
 test("an explicit model wins over the agent's model", async () => {
-  const { agents, named } = harness()
+  const { agents, named, lookups } = harness()
 
   await agents.spawn(call("ses_root"), { prompt: say("go"), agent: "worker", model: "openai/gpt-6#high" })
 
   expect(named("worker").model).toEqual({ providerID: "openai", id: "gpt-6", variant: "high" })
+  expect(lookups).toEqual([])
 })
 
 test("an agent without a model gets none, so OpenCode picks its fallback", async () => {
@@ -139,6 +148,21 @@ test("an agent without a model gets none, so OpenCode picks its fallback", async
   await agents.spawn(call("ses_root"), { prompt: say("go"), agent: "plan" })
 
   expect(named("plan").model).toBeUndefined()
+})
+
+test("the agent's model is looked up in the directory the agent runs in", async () => {
+  const { agents, lookups } = harness()
+
+  await agents.spawn(call("ses_root"), { prompt: say("go"), agent: "worker", directory: "/other" })
+
+  expect(lookups).toEqual([{ agent: "worker", directory: "/other" }])
+})
+
+test("a failed model lookup still spawns the agent, without a model", async () => {
+  const { agents, named } = harness()
+
+  expect(await agents.spawn(call("ses_root"), { prompt: say("go"), agent: "ghost" })).toStartWith('Spawned agent "ghost"')
+  expect(named("ghost").model).toBeUndefined()
 })
 
 test("every message names its sender and how to reply", async () => {

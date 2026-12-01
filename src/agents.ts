@@ -49,7 +49,7 @@ export interface Host {
   switchModel(sessionID: string, model: ModelRef): Promise<void>
   /** The agent a session in `directory` runs when none is chosen. */
   defaultAgent(directory: string): Promise<string>
-  /** The model an agent is configured to run, with its variant, or undefined when it names none. */
+  /** The model an agent is configured to run, with its variant, or undefined when it names none. Rejects when the agent cannot be looked up. */
   agentModel(agent: string, directory: string): Promise<ModelRef | undefined>
   /** Resolves once the caller's permission rules allow `action` on `resource`; rejects when they deny it. */
   assert(call: ToolCall, action: Action, resource: string): Promise<void>
@@ -224,8 +224,9 @@ export class Agents {
     await this.host.assert(call, "agents_spawn", agent)
 
     // OpenCode does not apply a primary agent's model to a new top-level session, so it is passed explicitly.
-    // An agent without a model gets none, and OpenCode picks its own fallback as before.
-    const model = chosen ?? (await this.host.agentModel(agent, directory))
+    // An agent without a model, or one whose lookup fails (say, unknown in that directory or a transport error),
+    // gets none, and OpenCode picks its own fallback as it did before models were looked up.
+    const model = chosen ?? (await this.host.agentModel(agent, directory).catch(() => undefined))
 
     // The new session's project is known only once it exists, so it is named after it is created.
     const info = await this.exclusive(async () => {
