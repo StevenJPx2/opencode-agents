@@ -23,7 +23,7 @@ The tools live in OpenCode's Code Mode under the `agents` namespace, so they cos
 | Tool | What it does |
 |---|---|
 | `spawn` | Start an agent in a new top-level session and send it a first message (`prompt`, `file`, or both). Optional `name`, `agent`, `model` (`provider/model`), `directory`. Returns at once |
-| `adopt` | Take over an existing session by name or ID: this session becomes its owner, it is marked as an agent (optional `name`), and optional `agent` and `model` switch what it runs next. Sends no message |
+| `adopt` | Take over an existing top-level session by name or ID: this session becomes its owner, it is marked as an agent (optional `name`), and optional `agent` and `model` switch what it runs next. Sends no message |
 | `send` | Message an agent by name, or any session by ID (`message`, `file`, or both). Returns at once. `delivery: "queue"` waits for a busy receiver to finish its current turn instead of steering it |
 | `read` | Show whether an agent is working, idle, or failed, with its latest reply or its last `messages` messages |
 | `list` | List agents in this project with their status; `scope: "global"` lists every project |
@@ -43,7 +43,9 @@ You can talk to any agent directly from the session list. Your messages there ha
 
 ### Names
 
-Names are unique within a project (the same name can exist in two projects). A name is looked up in the caller's project first, then across every project when exactly one agent has it. A session ID always works, and reaches any session, including ones you started yourself.
+Names are unique within a project (the same name can exist in two projects). A name is looked up in the caller's project first, then across every project when exactly one agent has it. Lookup ignores case, spaces, and punctuation, so the title "Atelier Supervisor 2" addresses the agent named `atelier-supervisor-2`. A session ID always works, and reaches any session, including ones you started yourself.
+
+Only top-level sessions count as agents. OpenCode gives a subagent session its parent's metadata, including this plugin's marker, so the plugin ignores every session that has a parent. A subagent is never listed, never reserves a name, and cannot be adopted; address its parent instead.
 
 ### Default agent
 
@@ -59,7 +61,7 @@ Every agent has one owner: the session that spawned it, or the session that last
 await tools.agents.adopt({ session: "ses_e27a…", name: "auth-fix", agent: "worker" })
 ```
 
-It keeps an agent's name unless `name` is given; an unnamed session is named after its title. Names stay unique in the project, with a suffix such as `-2` when taken. Adopting an agent that has another owner works, and the result names the previous owner.
+It keeps an agent's name unless `name` is given; an unnamed session is named after its title. Names stay unique in the project, with a suffix such as `-2` when taken. Adopting an agent that has another owner works, and the result names the previous owner. A subagent session is refused: OpenCode copies its parent's metadata onto it, so adopting one would create a false duplicate; adopt its parent instead.
 
 ### Permissions
 

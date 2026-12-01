@@ -9,6 +9,8 @@ export type ModelRef = { readonly providerID: string; readonly id: string; reado
 export type SessionInfo = {
   readonly id: string
   readonly projectID: string
+  /** Set only on subagent sessions; agents are top-level, with no parent. */
+  readonly parentID?: string | undefined
   readonly title?: string | undefined
   readonly agent?: string | undefined
   readonly model?: ModelRef | undefined
@@ -38,7 +40,7 @@ export interface Host {
   /** Gives a session a new name: its title and its marker. */
   rename(sessionID: string, marker: Marker): Promise<void>
   get(sessionID: string): Promise<SessionInfo>
-  /** Every session in a project, or in every project when `projectID` is undefined. */
+  /** Every top-level session in a project, or in every project when `projectID` is undefined. */
   sessions(projectID: string | undefined): Promise<ReadonlyArray<SessionInfo>>
   /** Delivers a message to a session, starting a turn when it is idle. */
   prompt(input: { sessionID: string; text: string; delivery: Delivery; from: string }): Promise<void>
@@ -160,8 +162,13 @@ export class Agents {
     private readonly call: Call,
   ) {}
 
+  /**
+   * Top-level sessions this plugin marked as agents. OpenCode child sessions inherit their
+   * parent's metadata, so a review subagent would otherwise carry the same marker as the agent
+   * that launched it, appear as a duplicate in listings, and win name lookups.
+   */
   private async agents(projectID: string | undefined): Promise<SessionInfo[]> {
-    return (await this.host.sessions(projectID)).filter((info) => markerOf(info) !== undefined)
+    return (await this.host.sessions(projectID)).filter((info) => info.parentID === undefined && markerOf(info) !== undefined)
   }
 
   /** A session ID reaches any session; a name is looked up in the caller's project, then in every project. */
@@ -171,11 +178,19 @@ export class Agents {
     // OpenCode's not-found error reaches the model without its message, so name the session here.
     if (SESSION_ID.test(wanted)) return this.host.get(wanted).catch(() => Promise.reject(new Error(`No session ${wanted} exists.`)))
 
-    const named = (infos: ReadonlyArray<SessionInfo>) => infos.filter((info) => markerOf(info)?.name === wanted.toLowerCase())
+    // Names are stored as slugs, so titles such as "Atelier Supervisor 2" match "atelier-supervisor-2".
+    const name = slug(wanted)
+    const named = (infos: ReadonlyArray<SessionInfo>) => infos.filter((info) => markerOf(info)?.name === name)
     const local = await this.agents(caller.projectID)
-    const [here] = named(local)
+    const here = named(local)
 
-    if (here) return here
+    if (here.length > 1) {
+      const options = here.map((info) => info.id).join("; ")
+
+      throw new Error(`Several agents in this project are named "${name}": ${options}. Address one by its session ID.`)
+    }
+
+    if (here.length === 1) return here[0] as SessionInfo
 
     const everywhere = named(await this.agents(undefined))
 
@@ -184,7 +199,7 @@ export class Agents {
     if (everywhere.length > 1) {
       const options = everywhere.map((info) => `${info.id} in ${info.location.directory}`).join("; ")
 
-      throw new Error(`Several projects have an agent named "${wanted}": ${options}. Address one by its session ID.`)
+      throw new Error(`Several projects have an agent named "${name}": ${options}. Address one by its session ID.`)
     }
 
     const known = local.map((info) => `"${markerOf(info)?.name}"`).join(", ")
@@ -264,6 +279,10 @@ export class Agents {
     const target = await this.resolve(caller, input.session)
 
     if (target.id === caller.id) throw new Error("That is this session. Adopt another session.")
+
+    if (target.parentID !== undefined) {
+      throw new Error(`Session ${target.id} is a subagent of ${target.parentID}, not a top-level session. Adopt its parent, or start a new agent with ${this.call("spawn")}.`)
+    }
 
     const model = input.model ? parseModel(input.model) : undefined
     const agent = input.agent ?? target.agent ?? (await this.host.defaultAgent(target.location.directory))

@@ -193,6 +193,71 @@ test("a name resolves in this project first, then in a single other project", as
   expect(prompts.at(-1)?.sessionID).not.toBe(named("remote").id)
 })
 
+/** A subagent session: OpenCode copies its parent's metadata, so only parentID marks it as a child. */
+const child = (id: string, parentID: string, name: string): SessionInfo => ({
+  id,
+  projectID: "prj_work",
+  parentID,
+  title: "Review the change",
+  agent: "explore",
+  metadata: { [MARKER_KEY]: { name, spawnedBy: "ses_root" } },
+  location: { directory: "/work" },
+})
+
+test("subagent sessions that inherit a marker are not agents and do not reserve names", async () => {
+  const { agents, sessions, prompts } = harness()
+
+  sessions.set("ses_child", child("ses_child", "ses_root", "lead"))
+
+  const out = await agents.spawn(call("ses_root"), { prompt: say("go"), name: "lead" })
+  const lead = [...sessions.values()].find((info) => info.id !== "ses_child" && markerOf(info)?.name === "lead")!
+
+  expect(out).toContain('Address it as "lead"')
+  expect(await agents.list("ses_root", "project")).not.toContain("ses_child")
+  await agents.send("ses_root", { to: "lead", message: say("hello"), delivery: "steer" })
+  expect(prompts.at(-1)?.sessionID).toBe(lead.id)
+})
+
+test("a name with spaces and capitals resolves to the slug it was stored as", async () => {
+  const { agents, named } = harness()
+
+  await agents.spawn(call("ses_root"), { prompt: say("go"), name: "Atelier Supervisor 2" })
+
+  const supervisor = named("atelier-supervisor-2").id
+
+  await agents.send("ses_root", { to: "Atelier Supervisor 2", message: say("hello"), delivery: "steer" })
+  expect(await agents.adopt(call("ses_away"), { session: "Atelier Supervisor 2" })).toContain('Adopted agent "atelier-supervisor-2"')
+  expect(await agents.read("ses_away", { from: "Atelier Supervisor 2", messages: 0 })).toContain("is working")
+  expect(markerOf(named("atelier-supervisor-2"))?.spawnedBy).toBe("ses_away")
+  expect(named("atelier-supervisor-2").id).toBe(supervisor)
+})
+
+test("two top-level agents sharing a name are an error, not a silent pick", async () => {
+  const { agents, sessions } = harness()
+  const twin = (id: string): SessionInfo => ({
+    id,
+    projectID: "prj_work",
+    title: id,
+    agent: "build",
+    metadata: { [MARKER_KEY]: { name: "twin", spawnedBy: "ses_root" } },
+    location: { directory: "/work" },
+  })
+
+  sessions.set("ses_twin_a", twin("ses_twin_a"))
+  sessions.set("ses_twin_b", twin("ses_twin_b"))
+
+  await expect(agents.send("ses_root", { to: "twin", message: say("hi"), delivery: "steer" })).rejects.toThrow('Several agents in this project are named "twin"')
+})
+
+test("adopting a subagent session by ID is refused and leaves it unchanged", async () => {
+  const { agents, sessions } = harness()
+
+  sessions.set("ses_child", child("ses_child", "ses_root", "lead"))
+
+  await expect(agents.adopt(call("ses_root"), { session: "ses_child" })).rejects.toThrow("is a subagent of ses_root, not a top-level session")
+  expect(markerOf(sessions.get("ses_child")!)).toEqual({ name: "lead", spawnedBy: "ses_root" })
+})
+
 test("an ambiguous or unknown name is an error that says what to do", async () => {
   const { agents } = harness()
 

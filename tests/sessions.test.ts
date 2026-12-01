@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { listSessions } from "../src/sessions.ts"
 
-type Input = { project?: string; cursor?: string; limit: number }
+type Input = { project?: string; parentID?: null; cursor?: string; limit: number }
 
 function paged(sessions: ReadonlyArray<{ id: string }>, calls: Input[]) {
   return async (input: Input) => {
@@ -20,7 +20,7 @@ test("every session is collected across more than 100, keeping the project filte
 
   expect(await listSessions(paged(sessions, calls), "prj_work")).toEqual(sessions)
   expect(calls).toEqual([
-    { project: "prj_work", limit: 100 },
+    { project: "prj_work", parentID: null, limit: 100 },
     { cursor: "100", limit: 100 },
     { cursor: "200", limit: 100 },
   ])
@@ -31,7 +31,7 @@ test("without a project every project's sessions are listed", async () => {
 
   await listSessions(paged([{ id: "ses_a" }], calls), undefined)
 
-  expect(calls).toEqual([{ limit: 100 }])
+  expect(calls).toEqual([{ parentID: null, limit: 100 }])
 })
 
 test("an empty page ends the listing, whether the next cursor is missing or null", async () => {

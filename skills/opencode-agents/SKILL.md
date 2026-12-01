@@ -31,6 +31,7 @@ await tools.agents.spawn({ name: "reviewer", agent: "plan", prompt: "Review src/
 `adopt` takes over a session that already exists, by name or session ID: your session becomes its owner, it is marked as an agent you can address by name, and optional `agent` and `model` switch what it runs for its next turns. It sends no message; follow with `send` to give it work.
 
 - It keeps the agent's name, or names a plain session after its title, unless you pass `name`. Names are made unique in the project.
+- It takes a top-level session only. A subagent (child) session is refused, because OpenCode copies its parent's metadata onto it; adopt its parent instead, or use `spawn` for a new agent.
 - Adopting an agent another session owns makes you its owner; the result names the previous owner. Tell that owner when it is still active.
 
 ```js
@@ -54,8 +55,8 @@ await tools.agents.send({ to: "reviewer", message: "Check whether the fix in src
 ## Check on agents
 
 - `read` with `from` shows whether an agent is working, idle, or failed, and its latest reply; `messages: 10` shows recent conversation. It does not wait.
-- `list` lists agents in this project; `scope: "global"` lists every project.
-- Names are unique within a project. A name is looked up in your project first, then in other projects; if several projects have it, use the session ID.
+- `list` lists top-level agents in this project; `scope: "global"` lists every project. Subagent sessions are not agents, even though they inherit their parent's marker, so they never appear here.
+- Names are unique within a project. A name is looked up in your project first, then in other projects; if several projects have it, use the session ID. Lookup is case- and punctuation-insensitive, so a title such as "Atelier Supervisor 2" addresses `atelier-supervisor-2`.
 
 ## Stop and clean up
 
